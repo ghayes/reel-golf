@@ -228,14 +228,16 @@
     },
 
     async verifyAddedPhone(phone, token) {
-      if (!sb) throw new Error('Offline');
+      if (!sb || !this.user) throw new Error('Not logged in');
+      const uid = this.user.id;
       const normalized = this.normalizePhone(phone);
       const res = await sb.auth.verifyOtp({
         phone: normalized,
         token: token.trim(),
         type: 'phone_change'
       });
-      if (!res.error && res.data && res.data.user) {
+      // Ignore the result if the player logged out or switched account meanwhile.
+      if (!res.error && res.data && res.data.user && this.user && this.user.id === uid) {
         this.user = res.data.user;
       }
       return res;

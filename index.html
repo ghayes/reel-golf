@@ -6,7 +6,7 @@
 <title>Reel Golf — Prototype</title>
 <link href="https://fonts.googleapis.com/css2?family=Staatliches&display=swap" rel="stylesheet">
 <script src="vendor/supabase-js-2.117.2.umd.js"></script>
-<script src="api.js?v=20261212a"></script>
+<script src="api.js?v=20261212b"></script>
 <script src="game.js?v=20261013a" defer></script>
 <style>
   :root{
@@ -36,6 +36,7 @@
     position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
     justify-content:center;text-align:center;color:var(--cream);
     background:rgba(7,26,22,.82);padding:20px 16px;z-index:5;
+    overflow-y:auto;justify-content:safe center;
   }
   #overlay h1{font-size:min(16vw,86px);letter-spacing:.06em;color:var(--amber);line-height:.95;}
   #overlay h1 span{color:var(--cream);}
@@ -46,6 +47,8 @@
   #overlay button.auth-switch, #overlay button.phone-prompt-later{font-family:ui-monospace,Menlo,monospace;
     font-size:11px;letter-spacing:.04em;color:rgba(247,243,231,.6);background:transparent;border:none;
     padding:2px 6px;margin:-8px 0 12px;text-decoration:underline;cursor:pointer;}
+  #overlay .phone-prompt-row button.phone-prompt-back{flex-basis:100%;background:transparent;color:rgba(247,243,231,.6);
+    font-size:11px;padding:0;text-decoration:underline;}
   #overlay button.auth-switch:hover, #overlay button.phone-prompt-later:hover{color:var(--amber);}
   .phone-prompt{max-width:400px;border:1px solid rgba(255,201,120,.45);border-radius:8px;
     background:rgba(255,201,120,.07);padding:10px 12px 4px;margin:-8px 0 18px;
@@ -237,6 +240,7 @@
       <div id="phonePromptCode" class="phone-prompt-row hidden">
         <input id="addPhoneCode" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" aria-label="Code from text message">
         <button id="addPhoneVerify" type="button">VERIFY</button>
+        <button id="addPhoneBack" type="button" class="phone-prompt-back">Change number / resend</button>
       </div>
       <div id="phonePromptMsg" aria-live="polite"></div>
       <button id="phonePromptLater" type="button" class="phone-prompt-later">Not now</button>
@@ -271,6 +275,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261212a"></script>
+<script src="app.js?v=20261212b"></script>
 </body>
 </html>

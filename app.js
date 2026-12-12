@@ -42,6 +42,7 @@
   const addPhoneCode = document.getElementById('addPhoneCode');
   const addPhoneVerify = document.getElementById('addPhoneVerify');
   const phonePromptLater = document.getElementById('phonePromptLater');
+  const addPhoneBack = document.getElementById('addPhoneBack');
 
   // Email is the default (and the only way to create an account). Phone login
   // is for players who linked a number after a round; remember it only once
@@ -86,8 +87,8 @@
       emailInput.classList.remove('hidden');
       phoneInput.classList.add('hidden');
       phoneConsentRow.classList.add('hidden');
-      authHint.textContent = 'Sign up or log in with email';
-      authSwitch.textContent = 'Added a phone? Log in by text';
+      authHint.textContent = 'New players sign up with email';
+      authSwitch.textContent = 'Have a phone login? Log in by text';
     }
     setUserMsg('', false);
   }
@@ -117,7 +118,7 @@
       userRow.classList.remove('hidden');
     } else {
       setLoginChrome(true);
-      hidePhonePrompt();
+      resetPhonePrompt();
       usernameInput.classList.add('hidden');
       authLabel.classList.add('hidden');
       logoutBtn.classList.add('hidden');
@@ -233,7 +234,7 @@
 
   async function handleVerify() {
     const api = window.RG_API;
-    if (!api) return;
+    if (!api || otpVerify.disabled) return;
     const token = otpInput.value.trim();
     if (token.length < 6) {
       setUserMsg('Enter the code we sent you', false);
@@ -324,7 +325,24 @@
     phonePromptMsg.classList.toggle('ok', !!ok);
   }
 
+  let phonePromptUid = null;
+
   function showPhonePrompt() {
+    const api = window.RG_API;
+    const uid = api && api.user ? api.user.id : null;
+    if (uid !== phonePromptUid) {
+      // Different player on this device: never carry over a number or consent.
+      addPhoneInput.value = '';
+      addPhoneConsent.checked = false;
+      phonePromptUid = uid;
+    }
+    showPhoneEntryStep();
+    setPhonePromptMsg('', false);
+    phonePrompt.classList.remove('hidden');
+  }
+
+  // Back to the number step (also how a player fixes a typo or gets a new code).
+  function showPhoneEntryStep() {
     phonePromptEntry.classList.remove('hidden');
     addPhoneConsentRow.classList.remove('hidden');
     phonePromptCode.classList.add('hidden');
@@ -332,12 +350,17 @@
     addPhoneCode.value = '';
     addPhoneSend.disabled = false;
     addPhoneVerify.disabled = false;
-    setPhonePromptMsg('', false);
-    phonePrompt.classList.remove('hidden');
   }
 
   function hidePhonePrompt() {
     phonePrompt.classList.add('hidden');
+  }
+
+  function resetPhonePrompt() {
+    hidePhonePrompt();
+    addPhoneInput.value = '';
+    addPhoneConsent.checked = false;
+    phonePromptUid = null;
   }
 
   function addPhoneError(error) {
@@ -350,7 +373,7 @@
 
   async function handleAddPhoneSend() {
     const api = window.RG_API;
-    if (!api || !api.user) return;
+    if (!api || !api.user || addPhoneSend.disabled) return;
     const digits = addPhoneInput.value.replace(/\D/g, '');
     if (digits.length < 10) {
       setPhonePromptMsg('Enter a valid 10-digit mobile number', false);
@@ -383,7 +406,7 @@
 
   async function handleAddPhoneVerify() {
     const api = window.RG_API;
-    if (!api || !api.user) return;
+    if (!api || !api.user || addPhoneVerify.disabled) return;
     const token = addPhoneCode.value.trim();
     if (token.length < 6) {
       setPhonePromptMsg('Enter the 6-digit code', false);
@@ -638,6 +661,11 @@
   addPhoneSend.addEventListener('click', handleAddPhoneSend);
   addPhoneVerify.addEventListener('click', handleAddPhoneVerify);
   phonePromptLater.addEventListener('click', snoozePhonePrompt);
+  addPhoneBack.addEventListener('click', () => {
+    showPhoneEntryStep();
+    setPhonePromptMsg('', false);
+    addPhoneInput.focus();
+  });
 
   usernameSave.addEventListener('click', () => {
     if (usernameSave.textContent === 'LOGIN') handleLogin();
