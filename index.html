@@ -6,7 +6,7 @@
 <title>Reel Golf — Prototype</title>
 <link href="https://fonts.googleapis.com/css2?family=Staatliches&display=swap" rel="stylesheet">
 <script src="vendor/supabase-js-2.117.2.umd.js"></script>
-<script src="api.js?v=20261013b"></script>
+<script src="api.js?v=20261212c"></script>
 <script src="game.js?v=20261212b" defer></script>
 <style>
   :root{
@@ -36,22 +36,42 @@
     position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
     justify-content:center;text-align:center;color:var(--cream);
     background:rgba(7,26,22,.82);padding:20px 16px;z-index:5;
+    overflow-y:auto;justify-content:safe center;
   }
   #overlay h1{font-size:min(16vw,86px);letter-spacing:.06em;color:var(--amber);line-height:.95;}
   #overlay h1 span{color:var(--cream);}
   #overlay .tag{font-family:ui-monospace,Menlo,monospace;font-size:13px;opacity:.75;
     letter-spacing:.12em;text-transform:uppercase;margin:6px 0 22px;}
-  .auth-tabs{display:flex;align-items:center;justify-content:center;gap:4px;margin:-10px 0 10px;
-    background:rgba(247,243,231,.08);padding:3px;border-radius:6px;border:1px solid rgba(247,243,231,.18);}
-  .auth-tab{font-family:ui-monospace,Menlo,monospace;font-size:11px;letter-spacing:.05em;padding:4px 10px;
-    background:transparent;color:rgba(247,243,231,.7);border:none;border-radius:4px;cursor:pointer;transition:all .15s ease;}
-  .auth-tab.active{background:var(--amber);color:var(--pine);font-weight:bold;}
-  .auth-tab:hover:not(.active){color:var(--cream);background:rgba(247,243,231,.15);}
+  .auth-hint{font-family:ui-monospace,Menlo,monospace;font-size:11px;letter-spacing:.05em;
+    color:rgba(247,243,231,.75);margin:-10px 0 8px;}
+  #overlay button.auth-switch, #overlay button.phone-prompt-later{font-family:ui-monospace,Menlo,monospace;
+    font-size:11px;letter-spacing:.04em;color:rgba(247,243,231,.6);background:transparent;border:none;
+    padding:2px 6px;margin:-8px 0 12px;text-decoration:underline;cursor:pointer;}
+  #overlay .phone-prompt-row button.phone-prompt-back{flex-basis:100%;background:transparent;color:rgba(247,243,231,.6);
+    font-size:11px;padding:0;text-decoration:underline;}
+  #overlay button.auth-switch:hover, #overlay button.phone-prompt-later:hover{color:var(--amber);}
+  .phone-prompt{max-width:400px;border:1px solid rgba(255,201,120,.45);border-radius:8px;
+    background:rgba(255,201,120,.07);padding:10px 12px 4px;margin:-8px 0 18px;
+    font-family:ui-monospace,Menlo,monospace;}
+  .phone-prompt-title{color:var(--amber);font-size:14px;letter-spacing:.04em;margin-bottom:4px;}
+  .phone-prompt-sub{font-size:11px;line-height:1.4;color:rgba(247,243,231,.8);margin-bottom:8px;}
+  .phone-prompt-row{display:flex;align-items:center;justify-content:center;gap:6px;margin:0 0 8px;flex-wrap:wrap;}
+  .phone-prompt-row input{font:inherit;font-size:14px;color:var(--cream);background:rgba(247,243,231,.08);
+    border:1px solid rgba(247,243,231,.35);border-radius:5px;padding:5px 8px;width:150px;max-width:100%;box-sizing:border-box;}
+  .phone-prompt-row input:focus-visible{outline:2px solid var(--amber);}
+  #overlay .phone-prompt-row button{font:inherit;font-size:12px;letter-spacing:.06em;color:var(--pine);
+    background:var(--amber);border:none;border-radius:5px;padding:6px 10px;}
+  #overlay .phone-prompt-row button:disabled{opacity:.5;cursor:not-allowed;}
+  #overlay button.phone-prompt-later{margin:0 0 4px;}
+  #phonePromptMsg{font-size:11px;min-height:1.3em;color:#FF9E7A;}
+  #phonePromptMsg.ok{color:#8FBF7A;}
+  .phone-prompt .consent-row{margin:0 auto 8px;}
   #userRow, #otpRow{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;margin:0 0 10px;
     font-family:ui-monospace,Menlo,monospace;font-size:13px;max-width:100%;}
   #userRow label{opacity:.7;white-space:nowrap;}
   #userRow input, #otpRow input{font:inherit;font-size:14px;color:var(--cream);background:rgba(247,243,231,.08);
     border:1px solid rgba(247,243,231,.35);border-radius:5px;padding:5px 8px;width:140px;max-width:100%;box-sizing:border-box;}
+  #userRow input#emailInput{width:200px;}
   #otpRow input{width:115px;text-align:center;letter-spacing:.12em;font-weight:bold;}
   #userRow input:focus-visible, #otpRow input:focus-visible{outline:2px solid var(--amber);}
   #userRow button, #otpRow button{font:inherit;font-size:12px;letter-spacing:.06em;color:var(--pine);
@@ -145,10 +165,12 @@
   .hidden{display:none !important;}
   @media (max-width: 480px) {
     #overlay{padding:14px 10px;}
-    .auth-tab{padding:3px 8px;font-size:10px;}
+    .phone-prompt{padding:8px 8px 2px;margin-bottom:12px;}
+    .phone-prompt-row input{width:125px;font-size:12.5px;}
     .consent-row{font-size:9.5px;max-width:310px;margin-bottom:8px;}
     #userRow, #otpRow{gap:4px;margin-bottom:6px;}
     #userRow input{width:115px;padding:5px 6px;font-size:12.5px;}
+    #userRow input#emailInput{width:170px;}
     #otpRow input{width:88px;padding:5px 4px;font-size:12.5px;}
     #userRow button, #otpRow button{padding:6px 7px;font-size:11px;}
     #overlay button{font-size:22px;padding:10px 28px;}
@@ -168,26 +190,26 @@
   <div id="overlay">
     <h1>REEL <span>GOLF</span></h1>
     <div class="tag">Field-tested off a dock &middot; est. sometime in the &rsquo;70s</div>
-    <div id="authTabs" class="auth-tabs">
-      <button type="button" class="auth-tab active" data-tab="phone">📱 Phone</button>
-      <button type="button" class="auth-tab" data-tab="email">✉️ Email</button>
+    <div id="authTabs" class="auth-hint">
+      <span id="authHint">Sign up or log in with email</span>
     </div>
     <div id="userRow">
       <label for="usernameInput" id="authLabel" class="hidden">Playing as</label>
       <input id="usernameInput" class="hidden" type="text" maxlength="20" placeholder="Your username">
-      <input id="phoneInput" type="tel" inputmode="tel" placeholder="(555) 000-0000" autocomplete="tel">
-      <input id="emailInput" class="hidden" type="email" placeholder="Enter email..." autocomplete="email">
+      <input id="phoneInput" class="hidden" type="tel" inputmode="tel" placeholder="(555) 000-0000" autocomplete="tel">
+      <input id="emailInput" type="email" placeholder="you@example.com" autocomplete="email">
       <button id="usernameSave">LOGIN</button>
       <button id="logoutBtn" class="hidden">LOGOUT</button>
     </div>
-    <div id="phoneConsentRow" class="consent-row">
+    <div id="phoneConsentRow" class="consent-row hidden">
       <input type="checkbox" id="phoneConsent" class="consent-check">
       <label for="phoneConsent" class="consent-text">
         I agree to receive SMS verification codes from Reel Golf. Msg &amp; data rates may apply. Reply STOP to cancel. <a href="privacy.html" target="_blank" rel="noopener noreferrer">Privacy</a> &amp; <a href="terms.html" target="_blank" rel="noopener noreferrer">Terms</a>.
       </label>
     </div>
+    <button id="authSwitch" type="button" class="auth-switch">Have a phone login? Log in by text</button>
     <div id="otpRow" class="hidden">
-      <input id="otpInput" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code">
+      <input id="otpInput" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="Code" autocomplete="one-time-code">
       <button id="otpVerify">VERIFY</button>
       <button id="resendOtpBtn" disabled>RESEND</button>
       <button id="cancelOtpBtn" type="button" title="Cancel">&times;</button>
@@ -202,6 +224,27 @@
       Rings on the water = 2&times; that shot. You get <b>3 balls.</b>
     </div>
     <div id="finalStats" class="hidden"></div>
+    <div id="phonePrompt" class="phone-prompt hidden" role="region" aria-labelledby="phonePromptTitle">
+      <div id="phonePromptTitle" class="phone-prompt-title">📱 Log in faster next time</div>
+      <div class="phone-prompt-sub">Add your mobile number to your account and get your login code by text.</div>
+      <div id="phonePromptEntry" class="phone-prompt-row">
+        <input id="addPhoneInput" type="tel" inputmode="tel" placeholder="(555) 000-0000" autocomplete="tel" aria-label="Mobile number">
+        <button id="addPhoneSend" type="button">SEND CODE</button>
+      </div>
+      <div id="addPhoneConsentRow" class="consent-row">
+        <input type="checkbox" id="addPhoneConsent" class="consent-check">
+        <label for="addPhoneConsent" class="consent-text">
+          I agree to receive SMS verification codes from Reel Golf. Msg &amp; data rates may apply. Reply STOP to cancel. <a href="privacy.html" target="_blank" rel="noopener noreferrer">Privacy</a> &amp; <a href="terms.html" target="_blank" rel="noopener noreferrer">Terms</a>.
+        </label>
+      </div>
+      <div id="phonePromptCode" class="phone-prompt-row hidden">
+        <input id="addPhoneCode" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" aria-label="Code from text message">
+        <button id="addPhoneVerify" type="button">VERIFY</button>
+        <button id="addPhoneBack" type="button" class="phone-prompt-back">Change number / resend</button>
+      </div>
+      <div id="phonePromptMsg" aria-live="polite"></div>
+      <button id="phonePromptLater" type="button" class="phone-prompt-later">Not now</button>
+    </div>
     <div id="overlayActions">
       <button id="startBtn">TEE UP</button>
       <button id="shopBtn">PRO SHOP</button>
@@ -232,6 +275,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261013b"></script>
+<script src="app.js?v=20261212d"></script>
 </body>
 </html>
