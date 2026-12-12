@@ -61,6 +61,9 @@
     S.banked = false;
     S.msg = '';
     S.cam = 0;
+    S.zoom = 1;                 // world zoom about the waterline (<1 while reeling a long line)
+    S.rodT = -1;                // club->rod morph: -1 = club, 0..1 = morphing, 1 = rod
+    S.reelSpin = 0;             // reel handle angle
     S.splashT = 0;
     S.fish = null;
     S.toast = null;
@@ -110,6 +113,12 @@
   const A_ADDRESS = 1.0, A_END = -1.3;
   function topAngle(p) { return A_ADDRESS + easeOut(Math.min(1, p / 100)) * 2.9; }
   function easeOut(t) { return 1 - (1 - t) * (1 - t); }
+  function easeOutBack(t) { const c = 1.7, u = t - 1; return 1 + (c + 1) * u * u * u + c * u * u; }
+  function mixHex(h1, h2, k) {
+    const a = parseInt(h1.slice(1), 16), b = parseInt(h2.slice(1), 16);
+    const ch = s => Math.round(((a >> s) & 255) + (((b >> s) & 255) - ((a >> s) & 255)) * k);
+    return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+  }
 
   function release() {
     S.holding = false;
@@ -130,6 +139,11 @@
 
   // ---------- swing ----------
   const SWING_DUR = 0.22;          // downswing length (s)
+  const ROD_MORPH_DUR = 0.6;       // club -> rod transform length (s)
+  const A_ROD = -0.62;             // rod angle while reeling (up and out over the water)
+  const ZOOM_MIN = 0.55;           // furthest the camera zooms out while reeling
+  const VIEW_LEFT = 8;             // world x kept on screen to show the angler (dock starts at 0)
+  const VIEW_PAD_R = 70;           // world px kept right of the ball (fish shadow)
   const CONTACT_AT = 0.62;         // fraction of downswing where club meets ball
 
   function contact() {
@@ -243,6 +257,7 @@
           if (Math.abs(S.distYd - r.yd) <= r.r) { S.shotMult = 2; r.hit = true; }
         }
         S.splashT = 0.5;
+        S.rodT = 0;                               // start the club -> rod morph
         S.phase = 'reel';
         S.tension = 12;
       }
@@ -306,8 +321,26 @@
       }
     }
 
-    const followX = (S.phase === 'reel') ? DOCK_X + S.lineOutYd * YARD : S.ball.x;
-    S.cam += ((Math.max(0, followX - W * 0.5)) - S.cam) * Math.min(1, dt * 4);
+    if (S.rodT >= 0 && S.rodT < 1) S.rodT = Math.min(1, S.rodT + dt / ROD_MORPH_DUR);
+    if (S.phase === 'reel' && S.holding) S.reelSpin += dt * 16;
+
+    // camera: while the line is out, zoom out (down to ZOOM_MIN) so the angler and the
+    // ball both stay on screen; past that, follow the ball and show the angler inset.
+    const reeling = (S.phase === 'reel' || S.phase === 'landed');
+    const followX = reeling ? DOCK_X + S.lineOutYd * YARD : S.ball.x;
+    let zTarget = 1;
+    if (reeling) {
+      const span = (followX + VIEW_PAD_R) - VIEW_LEFT;
+      zTarget = Math.max(ZOOM_MIN, Math.min(1, W / span));
+    }
+    S.zoom += (zTarget - S.zoom) * Math.min(1, dt * 3);
+    const viewW = W / S.zoom;
+    let camTarget = Math.max(0, followX - viewW * 0.5);
+    if (reeling) {
+      camTarget = Math.min(camTarget, VIEW_LEFT);                  // keep the angler in view...
+      camTarget = Math.max(camTarget, followX + VIEW_PAD_R - viewW); // ...unless the ball would leave it
+    }
+    S.cam += (camTarget - S.cam) * Math.min(1, dt * 4);
   }
 
   // ---------- draw ----------
@@ -354,6 +387,11 @@
 
     const cam = S.cam;
     const wx = x => x - cam;
+    const z = S.zoom || 1;
+    const viewW = W / z;
+    // world layer: zoom about the waterline so the horizon stays put
+    ctx.save();
+    ctx.translate(0, wy); ctx.scale(z, z); ctx.translate(0, -wy);
 
     // yard markers every 25 yd
     ctx.fillStyle = 'rgba(247,243,231,.35)';
@@ -361,7 +399,7 @@
     ctx.textAlign = 'center';
     for (let ydm = 25; ydm <= MAX_LINE_YD; ydm += 25) {
       const sx = wx(DOCK_X + ydm * YARD);
-      if (sx > -40 && sx < W + 40) {
+      if (sx > -40 && sx < viewW + 40) {
         ctx.fillRect(sx - 1, wy - 6, 2, 6);
         ctx.fillText(ydm, sx, wy + 18);
       }
@@ -370,7 +408,7 @@
     // rings
     for (const r of S.rings) {
       const sx = wx(DOCK_X + r.yd * YARD);
-      if (sx < -80 || sx > W + 80) continue;
+      if (sx < -80 || sx > viewW + 80) continue;
       ctx.strokeStyle = r.hit ? '#FFC978' : 'rgba(247,243,231,.8)';
       ctx.lineWidth = 3;
       ctx.beginPath();
@@ -389,60 +427,15 @@
     ctx.fillRect(dsx + 14, wy - 4, 8, 40);
     ctx.fillRect(dsx + 86, wy - 4, 8, 40);
 
-    // golfer — articulated swing
-    const gx = wx(DOCK_X - 18);
-    const hipY = wy - 32, footY = wy - 13, shX = gx + 2, shY = wy - 47;
-
-    let clubA;
-    if (S.phase === 'ready') {
-      clubA = A_ADDRESS + Math.sin(S.time * 2) * 0.03;
-    } else if (S.phase === 'charge') {
-      clubA = topAngle(S.power);
-    } else if (S.phase === 'downswing' || (S.phase === 'flight' && S.swingT < SWING_DUR)) {
-      const aTop = topAngle(S.lockedPower);
-      const pp = Math.min(1, S.swingT / SWING_DUR);
-      clubA = aTop + (A_END - aTop) * (pp * pp);
-    } else {
-      clubA = A_END;
-    }
-
-    const lean = (clubA - A_ADDRESS) * 1.6;
-    const shx = shX - Math.max(-6, Math.min(6, lean));
-
-    ctx.strokeStyle = '#0E1B14';
-    ctx.fillStyle = '#0E1B14';
-    ctx.lineWidth = 4;
-    ctx.lineCap = 'round';
-    // legs
-    ctx.beginPath();
-    ctx.moveTo(gx, hipY); ctx.lineTo(gx - 7, footY);
-    ctx.moveTo(gx, hipY); ctx.lineTo(gx + 7, footY);
-    // torso
-    ctx.moveTo(gx, hipY); ctx.lineTo(shx, shY);
-    ctx.stroke();
-    // head
-    ctx.beginPath(); ctx.arc(shx + 1, shY - 9, 6.5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillRect(shx + 1, shY - 14, 9, 3);
-    // arms + club
-    const dirX = Math.cos(clubA), dirY = Math.sin(clubA);
-    const gripX = shx + dirX * 9,  gripY = shY + dirY * 9;
-    const tipX  = shx + dirX * 32, tipY  = shY + dirY * 32;
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.moveTo(shx - 3, shY + 2); ctx.lineTo(gripX, gripY);
-    ctx.moveTo(shx + 3, shY + 1); ctx.lineTo(gripX, gripY);
-    ctx.stroke();
-    ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.moveTo(gripX, gripY); ctx.lineTo(tipX, tipY); ctx.stroke();
-    // club head
-    ctx.beginPath(); ctx.arc(tipX, tipY, 3, 0, Math.PI * 2); ctx.fill();
-    ctx.lineWidth = 1;
-
-    // ball + line
+    // ball position (needed first: the rod bends toward it)
     const preSwing = (S.phase === 'ready' || S.phase === 'charge' || S.phase === 'downswing');
     const ballWX = (S.phase === 'reel' || S.phase === 'landed') ? DOCK_X + S.lineOutYd * YARD : S.ball.x;
     const ballWY = (S.phase === 'flight') ? wy - S.ball.y : preSwing ? wy - 30 : wy + 4;
     const bsx = wx(ballWX), bsy = ballWY;
+
+    // golfer / angler
+    const gx = wx(DOCK_X - 18);
+    const { tipX, tipY } = drawAngler(gx, wy, bsx, bsy);
 
     // tee peg
     if (preSwing) {
@@ -517,8 +510,183 @@
     }
     ctx.beginPath(); ctx.arc(bsx, bsy, BALL_R, 0, Math.PI * 2); ctx.fill();
     ctx.shadowBlur = 0;
+    ctx.restore(); // end world layer
+
+    // angler inset: when a long line pushes the angler off the left edge, show them in a
+    // small window so the reel and rod stay visible (mainly portrait phones)
+    const anglerScreenX = (gx - 16) * z;
+    const insetA = Math.max(0, Math.min(1, -anglerScreenX / 30));
+    if (insetA > 0 && (S.phase === 'reel' || S.phase === 'landed')) drawAnglerInset(wy, insetA);
 
     drawHUD(wy);
+  }
+
+  // Stick-figure golfer. Draws the club, or (once the ball has splashed down) morphs it
+  // into a bent fishing rod with a reel. pullX/pullY is where the line goes (the ball).
+  // Returns the club head / rod tip, where the fishing line is tied.
+  function drawAngler(gx, wy, pullX, pullY) {
+    const hipY = wy - 32, footY = wy - 13, shX = gx + 2, shY = wy - 47;
+
+    let clubA;
+    if (S.phase === 'ready') {
+      clubA = A_ADDRESS + Math.sin(S.time * 2) * 0.03;
+    } else if (S.phase === 'charge') {
+      clubA = topAngle(S.power);
+    } else if (S.phase === 'downswing' || (S.phase === 'flight' && S.swingT < SWING_DUR)) {
+      const aTop = topAngle(S.lockedPower);
+      const pp = Math.min(1, S.swingT / SWING_DUR);
+      clubA = aTop + (A_END - aTop) * (pp * pp);
+    } else {
+      clubA = A_END;
+    }
+
+    // m: 0 = club, 1 = rod
+    const m = S.rodT < 0 ? 0 : S.rodT;
+    const mBack = easeOutBack(m);
+    const t = Math.min(1, S.tension / 100);
+    const reeling = m > 0 && (S.phase === 'reel' || S.phase === 'landed');
+    // rod angle: settles from the follow-through to the fishing pose (with a little
+    // overshoot), then dips toward the water as tension rises
+    const rodA = A_ROD + (reeling ? t * 0.35 : 0);
+    const ang = m > 0 ? clubA + (rodA - clubA) * mBack : clubA;
+
+    const leanClub = Math.max(-6, Math.min(6, (clubA - A_ADDRESS) * 1.6));
+    const leanRod = reeling ? 2 + t * 6 + (S.holding ? 1.5 : 0) : 0;   // lean back against the pull
+    const shx = shX - (leanClub + (leanRod - leanClub) * m);
+
+    ctx.strokeStyle = '#0E1B14';
+    ctx.fillStyle = '#0E1B14';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    // legs
+    ctx.beginPath();
+    ctx.moveTo(gx, hipY); ctx.lineTo(gx - 7, footY);
+    ctx.moveTo(gx, hipY); ctx.lineTo(gx + 7, footY);
+    // torso
+    ctx.moveTo(gx, hipY); ctx.lineTo(shx, shY);
+    ctx.stroke();
+    // head
+    ctx.beginPath(); ctx.arc(shx + 1, shY - 9, 6.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(shx + 1, shY - 14, 9, 3);
+
+    const dirX = Math.cos(ang), dirY = Math.sin(ang);
+    const gripX = shx + dirX * 9, gripY = shY + dirY * 9;
+    // arms
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(shx - 3, shY + 2); ctx.lineTo(gripX, gripY);
+    ctx.moveTo(shx + 3, shY + 1); ctx.lineTo(gripX, gripY);
+    ctx.stroke();
+
+    if (m <= 0) {
+      // golf club
+      const tipX = shx + dirX * 32, tipY = shY + dirY * 32;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(gripX, gripY); ctx.lineTo(tipX, tipY); ctx.stroke();
+      ctx.beginPath(); ctx.arc(tipX, tipY, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.lineWidth = 1;
+      return { tipX, tipY };
+    }
+
+    // fishing rod: shaft grows from club length to rod length, butt sticks out behind the grip
+    const grow = easeOut(m);
+    const len = 23 + grow * 25;                        // grip -> tip (club was 23)
+    const butt = grow * 6;
+    const strX = gripX + dirX * len, strY = gripY + dirY * len;
+    // bend: the tip is pulled toward the line, more with tension
+    let ux = pullX - strX, uy = pullY - strY;
+    const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
+    const bend = reeling ? len * (0.12 + t * 0.38) * m : 0;
+    const tipX = strX + ux * bend, tipY = strY + uy * bend;
+    const ctrlX = gripX + dirX * len * 0.6, ctrlY = gripY + dirY * len * 0.6;
+
+    // shimmer while transforming: the shaft flashes gold
+    const flash = Math.sin(Math.PI * Math.min(1, m * 1.15));
+    ctx.strokeStyle = flash > 0.05 ? mixHex('#0E1B14', '#FFC978', flash) : '#0E1B14';
+    ctx.lineWidth = 3.2;                               // thick butt section
+    ctx.beginPath();
+    ctx.moveTo(gripX - dirX * butt, gripY - dirY * butt);
+    ctx.lineTo(gripX + dirX * len * 0.3, gripY + dirY * len * 0.3);
+    ctx.stroke();
+    ctx.lineWidth = 2;                                 // tapering blank
+    ctx.beginPath();
+    ctx.moveTo(gripX + dirX * len * 0.25, gripY + dirY * len * 0.25);
+    ctx.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY);
+    ctx.stroke();
+    // club head shrinks away as the rod appears
+    if (m < 0.6) {
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.beginPath(); ctx.arc(tipX, tipY, 3 * (1 - m / 0.6), 0, Math.PI * 2); ctx.fill();
+    }
+    // reel: spool hangs below the rod just ahead of the grip, handle spins while reeling
+    const nX = -dirY, nY = dirX;                       // normal (below the rod for this pose)
+    const rs = 4.5 * easeOutBack(Math.min(1, m * 1.4));
+    if (rs > 0.3) {
+      const rx = gripX + dirX * 4 + nX * 5, ry = gripY + dirY * 4 + nY * 5;
+      ctx.lineWidth = 1.5; ctx.strokeStyle = '#0E1B14';
+      ctx.beginPath(); ctx.moveTo(gripX + dirX * 4, gripY + dirY * 4); ctx.lineTo(rx, ry); ctx.stroke();
+      ctx.fillStyle = '#0E1B14';
+      ctx.beginPath(); ctx.arc(rx, ry, rs, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#FFC978';
+      ctx.beginPath(); ctx.arc(rx, ry, rs * 0.4, 0, Math.PI * 2); ctx.fill();
+      const ha = S.reelSpin;
+      const hx = rx + Math.cos(ha) * rs * 1.5, hy = ry + Math.sin(ha) * rs * 1.5;
+      ctx.strokeStyle = '#0E1B14'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(hx, hy); ctx.stroke();
+      ctx.fillStyle = '#F7F3E7';
+      ctx.beginPath(); ctx.arc(hx, hy, 1.4, 0, Math.PI * 2); ctx.fill();
+    }
+    // sparkles around the rod mid-transform
+    if (m < 1) {
+      const sa = Math.sin(Math.PI * m);
+      ctx.strokeStyle = 'rgba(255,214,150,' + (0.9 * sa).toFixed(3) + ')';
+      ctx.lineWidth = 1.5;
+      for (let i = 0; i < 6; i++) {
+        const f = (i + 0.5) / 6;
+        const px = gripX + dirX * len * f, py = gripY + dirY * len * f;
+        const a = i * 2.1 + m * 6;
+        const r0 = 3 + m * 6, r1 = r0 + 4 * sa;
+        ctx.beginPath();
+        ctx.moveTo(px + Math.cos(a) * r0, py + Math.sin(a) * r0);
+        ctx.lineTo(px + Math.cos(a) * r1, py + Math.sin(a) * r1);
+        ctx.stroke();
+      }
+    }
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#0E1B14'; ctx.fillStyle = '#0E1B14';
+    return { tipX, tipY };
+  }
+
+  // Small framed view of the angler on the dock, used when the main camera has had to
+  // leave them behind. a = opacity (fades in as they leave the screen).
+  function drawAnglerInset(wy, a) {
+    const bw = 124, bh = 112, bx = 12, by = Math.min(wy + 30, H - bh - 10);
+    ctx.save();
+    ctx.globalAlpha = a;
+    roundRect(bx, by, bw, bh, 10);
+    ctx.save();
+    ctx.clip();
+    const iwy = by + bh - 16;                          // inset waterline
+    const g = ctx.createLinearGradient(0, by, 0, iwy);   // same dusk sky, so the silhouette reads
+    g.addColorStop(0, '#8C3B52'); g.addColorStop(1, '#E08A4E');
+    ctx.fillStyle = g; ctx.fillRect(bx, by, bw, iwy - by);
+    ctx.fillStyle = '#0F4C52'; ctx.fillRect(bx, iwy, bw, bh);
+    ctx.fillStyle = '#6E3F22'; ctx.fillRect(bx, iwy - 14, 64, 10);   // dock
+    const gx = bx + 30;
+    // the line leaves the inset toward the ball (off to the right, low)
+    const pullX = bx + bw + 120, pullY = iwy + 4;
+    const { tipX, tipY } = drawAngler(gx, iwy, pullX, pullY);
+    const t = S.tension / 100;
+    ctx.strokeStyle = t > 0.85 ? '#FF6B4A' : 'rgba(247,243,231,.85)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY);
+    ctx.quadraticCurveTo((tipX + bx + bw) / 2, tipY + 10 + 20 * (1 - t), bx + bw, iwy + 2);
+    ctx.stroke();
+    ctx.restore();                                     // drop the clip, then draw the frame
+    roundRect(bx, by, bw, bh, 10);
+    ctx.strokeStyle = 'rgba(247,243,231,.45)'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.restore();
   }
 
   function tri(x, y, w, h) {
