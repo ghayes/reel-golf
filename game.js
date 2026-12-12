@@ -82,14 +82,47 @@
     S.toast = { text, t: 1.8 };
   }
 
-  // fish tiers by distance
+  // fish tiers by distance. name/bonus and the distance cut-offs are re-checked
+  // by the server's submit_round: changing them needs a migration (see CLAUDE.md).
+  // stamina/pull/runT/restT are client-only feel and safe to tune.
   function makeFish(distYd) {
     let tier;
     if (distYd < 60)  tier = { name: 'PERCH', bonus: 50, stamina: 3, pull: 26, runT: 1.4, restT: 2.2, color: '#7FA65A' };
     else if (distYd < 110) tier = { name: 'BASS', bonus: 150, stamina: 5, pull: 40, runT: 1.8, restT: 2.0, color: '#5A8FA6' };
     else tier = { name: 'PIKE', bonus: 400, stamina: 8, pull: 56, runT: 2.2, restT: 1.7, color: '#A6705A' };
-    return { ...tier, st: tier.stamina, mode: 'rest', mt: tier.restT * 0.6, landed: false };
+    return { ...tier, st: tier.stamina, mode: 'rest', mt: tier.restT * FISH_TUNE.firstRestMult,
+      runAge: 0, slackT: 0, landed: false };
   }
+
+  // ---------- fight tuning ----------
+  // All tension numbers are "tension points per second" on a 0-100 meter
+  // (120 with braided line). Values marked GUESS are a first pass at a gentler
+  // fight and should be tuned by playing. Old values are noted for comparison.
+  const FISH_TUNE = {
+    // Shaking the hook. Old: 18%/s chance whenever tension < 25, which is
+    // exactly what happens when you "LET GO" on a run as the hint says.
+    // Now the fish can only throw the hook if you leave it slack while it is
+    // RESTING (i.e. you are not reeling when told to), after a grace period.
+    slackTension: 20,        // below this the line counts as slack (GUESS)
+    slackGraceSecs: 1.5,     // slack time while resting before it can drop (GUESS)
+    slackDropRate: 0.35,     // chance per second once past the grace (GUESS)
+    // Running fish
+    runWarnSecs: 0.5,        // hint warns this long before a run starts (GUESS)
+    runRampSecs: 0.4,        // holding-tension ramps up over this long at the start of a run, so reaction time isn't fatal (GUESS)
+    holdRunMult: 1.6,        // tension/s while holding on a run = pull * this. Old 1.9 (PIKE 106/s, now 90/s) (GUESS)
+    releaseRunDrain: 30,     // tension/s drained while letting go on a run... (GUESS)
+    releaseRunPullMult: 0.2, // ...minus pull * this. Old: 28 - pull*0.35 (PIKE drained only 8/s, now 19/s) (GUESS)
+    // Resting fish
+    restReelTension: 10,     // tension/s while reeling a resting fish. Old 14 (GUESS)
+    restSlackDrain: 30,      // tension/s drained when not reeling a resting fish (unchanged)
+    // Tired fish ("HAUL IT IN")
+    tiredReelTension: 9,     // tension/s while reeling a tired fish. Old 20 + 8 weight = 28/s (GUESS)
+    tiredSlackDrain: 34,     // unchanged
+    // Bite
+    biteTensionCap: 45,      // tension is eased to at most this on a bite (GUESS)
+    firstRestMult: 1.0,      // first rest lasts restT * this. Old 0.6 (GUESS)
+    dockBounceTension: 12,   // tension added when an untired fish is pulled to the dock. Old 24 (GUESS)
+  };
 
   // ---------- input ----------
   function press() {
@@ -252,31 +285,39 @@
     if (S.toast) { S.toast.t -= dt; if (S.toast.t <= 0) S.toast = null; }
 
     if (S.phase === 'reel') {
-      const f = S.fish;
-      if (f && f.st > 0) {
-        const dropRate = (S.tension < 25) ? 0.18 : 0.012;      // per second
-        if (Math.random() < dt * dropRate) {
-          toast('THE ' + f.name + ' DROPPED IT');
-          S.fish = null;
-        }
-      }
+      const T = FISH_TUNE;
       if (S.fish && S.fish.st > 0) {
         const fz = S.fish;
         fz.mt -= dt;
         if (fz.mt <= 0) {
           fz.mode = (fz.mode === 'rest') ? 'run' : 'rest';
           fz.mt = (fz.mode === 'run') ? fz.runT * (0.8 + Math.random() * 0.5) : fz.restT * (0.8 + Math.random() * 0.5);
+          fz.runAge = 0;
         }
         if (fz.mode === 'run') {
+          fz.runAge += dt;
+          fz.slackT = 0;
           S.lineOutYd += (fz.pull / 10) * dt;               // fish takes line
-          S.tension += (S.holding ? fz.pull * 1.9 : fz.pull * 0.35 - 28) * dt;
+          const ramp = Math.min(1, fz.runAge / T.runRampSecs);
+          S.tension += (S.holding
+            ? fz.pull * T.holdRunMult * ramp
+            : fz.pull * T.releaseRunPullMult - T.releaseRunDrain) * dt;
           if (S.lineOutYd > MAX_LINE_YD) return snapLine('SPOOLED BY THE ' + fz.name);
         } else { // rest
           if (S.holding) fz.st -= dt;                    // tire it out while reeling
-          S.tension += (S.holding ? 14 : -30) * dt;
+          S.tension += (S.holding ? T.restReelTension : -T.restSlackDrain) * dt;
+          // a resting fish left on a slack line can shake the hook
+          fz.slackT = (!S.holding && S.tension < T.slackTension) ? fz.slackT + dt : 0;
+          if (fz.slackT > T.slackGraceSecs && Math.random() < dt * T.slackDropRate) {
+            toast('THE ' + fz.name + ' DROPPED IT');
+            S.fish = null;
+          }
         }
+      } else if (S.fish) {
+        // tired fish: haul it in
+        S.tension += (S.holding ? T.tiredReelTension : -T.tiredSlackDrain) * dt;
       } else {
-        // no fish (or tired fish): plain reeling
+        // no fish: plain reeling
         S.tension += (S.holding ? 20 : -34) * dt;
       }
 
@@ -291,17 +332,16 @@
       const biteRate = hasUpgrade('super_bait') ? 0.28 : 0.22;
       if (!lf && S.holding && Math.random() < dt * biteRate && S.lineOutYd > 8) {
         S.fish = makeFish(S.distYd);
+        S.tension = Math.min(S.tension, FISH_TUNE.biteTensionCap);
         toast('SOMETHING GRABBED IT');
       }
-      // tired fish adds weight
-      if (lf && lf.st <= 0 && S.holding) S.tension += 8 * dt;
 
       const maxTension = hasUpgrade('braided_line') ? 120 : 100;
       S.tension = Math.max(6, S.tension);
       if (S.tension >= maxTension) return snapLine(lf ? 'THE ' + lf.name + ' BROKE OFF' : 'REELED TOO HOT');
 
       if (S.lineOutYd <= 0) {
-        if (lf && lf.st > 0) { S.lineOutYd = 6; S.tension += 24; }
+        if (lf && lf.st > 0) { S.lineOutYd = 6; S.tension += FISH_TUNE.dockBounceTension; }
         else { S.lineOutYd = 0; landBall(); }
       }
     }
@@ -584,7 +624,9 @@
       let hint = 'HOLD TO REEL \u00B7 TENSION SNAPS AT FULL';
       if (S.fish && S.fish.st > 0) hint = S.fish.mode === 'run'
         ? S.fish.name + ' RUNNING \u2014 LET GO!'
-        : S.fish.name + ' RESTING \u2014 REEL NOW';
+        : (S.fish.mt <= FISH_TUNE.runWarnSecs
+          ? S.fish.name + ' ABOUT TO RUN \u2014 EASE OFF'
+          : S.fish.name + ' RESTING \u2014 REEL NOW');
       if (S.fish && S.fish.st <= 0) hint = S.fish.name + ' TIRED \u2014 HAUL IT IN';
       ctx.fillText(hint, W / 2, my - 12);
     }
