@@ -113,6 +113,9 @@
   const A_ADDRESS = 1.0, A_END = -1.3;
   function topAngle(p) { return A_ADDRESS + easeOut(Math.min(1, p / 100)) * 2.9; }
   function easeOut(t) { return 1 - (1 - t) * (1 - t); }
+  function tensionFrac() {   // 0..1 of the snap point (braided line snaps at 120)
+    return Math.min(1, S.tension / (hasUpgrade('braided_line') ? 120 : 100));
+  }
   function easeOutBack(t) { const c = 1.7, u = t - 1; return 1 + (c + 1) * u * u * u + c * u * u; }
   function mixHex(h1, h2, k) {
     const a = parseInt(h1.slice(1), 16), b = parseInt(h2.slice(1), 16);
@@ -326,6 +329,8 @@
 
     // camera: while the line is out, zoom out (down to ZOOM_MIN) so the angler and the
     // ball both stay on screen; past that, follow the ball and show the angler inset.
+    // a snapped line after the splash: hold the camera where it was for the snap beat
+    if (S.phase === 'snapped' && S.rodT >= 0) return;
     const reeling = (S.phase === 'reel' || S.phase === 'landed');
     const followX = reeling ? DOCK_X + S.lineOutYd * YARD : S.ball.x;
     let zTarget = 1;
@@ -395,7 +400,7 @@
 
     // yard markers every 25 yd
     ctx.fillStyle = 'rgba(247,243,231,.35)';
-    ctx.font = '14px ui-monospace,monospace';
+    ctx.font = Math.round(14 / Math.max(0.75, z)) + 'px ui-monospace,monospace';
     ctx.textAlign = 'center';
     for (let ydm = 25; ydm <= MAX_LINE_YD; ydm += 25) {
       const sx = wx(DOCK_X + ydm * YARD);
@@ -447,11 +452,11 @@
     // fishing line
     if (S.phase !== 'snapped') {
       const anchorX = tipX, anchorY = tipY;
-      const t = S.tension / 100;
+      const t = tensionFrac();
       const sag = (S.phase === 'reel') ? Math.max(2, 40 * (1 - t)) : 22;
       const vib = (t > 0.7) ? Math.sin(S.time * 70) * (t - 0.7) * 14 : 0;
       ctx.strokeStyle = t > 0.85 ? '#FF6B4A' : 'rgba(247,243,231,.85)';
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.4 / Math.max(0.75, z);           // stay visible when zoomed out
       ctx.beginPath();
       ctx.moveTo(anchorX, anchorY);
       ctx.quadraticCurveTo((anchorX + bsx) / 2, Math.max(anchorY, bsy) + sag + vib, bsx, bsy);
@@ -508,7 +513,7 @@
       ctx.shadowBlur = 0;
       ctx.fillStyle = '#F7F3E7';
     }
-    ctx.beginPath(); ctx.arc(bsx, bsy, BALL_R, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(bsx, bsy, BALL_R / Math.max(0.75, z), 0, Math.PI * 2); ctx.fill();
     ctx.shadowBlur = 0;
     ctx.restore(); // end world layer
 
@@ -516,7 +521,9 @@
     // small window so the reel and rod stay visible (mainly portrait phones)
     const anglerScreenX = (gx - 16) * z;
     const insetA = Math.max(0, Math.min(1, -anglerScreenX / 30));
-    if (insetA > 0 && (S.phase === 'reel' || S.phase === 'landed')) drawAnglerInset(wy, insetA);
+    if (insetA > 0 && S.rodT >= 0 && (S.phase === 'reel' || S.phase === 'landed' || S.phase === 'snapped')) {
+      drawAnglerInset(wy, insetA);
+    }
 
     drawHUD(wy);
   }
@@ -543,7 +550,7 @@
     // m: 0 = club, 1 = rod
     const m = S.rodT < 0 ? 0 : S.rodT;
     const mBack = easeOutBack(m);
-    const t = Math.min(1, S.tension / 100);
+    const t = tensionFrac();
     const reeling = m > 0 && (S.phase === 'reel' || S.phase === 'landed');
     // rod angle: settles from the follow-through to the fishing pose (with a little
     // overshoot), then dips toward the water as tension rises
@@ -676,13 +683,15 @@
     // the line leaves the inset toward the ball (off to the right, low)
     const pullX = bx + bw + 120, pullY = iwy + 4;
     const { tipX, tipY } = drawAngler(gx, iwy, pullX, pullY);
-    const t = S.tension / 100;
-    ctx.strokeStyle = t > 0.85 ? '#FF6B4A' : 'rgba(247,243,231,.85)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(tipX, tipY);
-    ctx.quadraticCurveTo((tipX + bx + bw) / 2, tipY + 10 + 20 * (1 - t), bx + bw, iwy + 2);
-    ctx.stroke();
+    if (S.phase !== 'snapped') {
+      const t = tensionFrac();
+      ctx.strokeStyle = t > 0.85 ? '#FF6B4A' : 'rgba(247,243,231,.85)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.quadraticCurveTo((tipX + bx + bw) / 2, tipY + 10 + 20 * (1 - t), bx + bw, iwy + 2);
+      ctx.stroke();
+    }
     ctx.restore();                                     // drop the clip, then draw the frame
     roundRect(bx, by, bw, bh, 10);
     ctx.strokeStyle = 'rgba(247,243,231,.45)'; ctx.lineWidth = 1.5; ctx.stroke();
