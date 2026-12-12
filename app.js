@@ -348,8 +348,8 @@
     phonePromptCode.classList.add('hidden');
     phonePromptLater.classList.remove('hidden');
     addPhoneCode.value = '';
-    addPhoneSend.disabled = false;
-    addPhoneVerify.disabled = false;
+    // Button disabled states are left to the send/verify handlers' finally
+    // blocks, so going back mid-request cannot bypass their guards.
   }
 
   function hidePhonePrompt() {
