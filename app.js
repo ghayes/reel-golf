@@ -14,7 +14,8 @@
   const rulesBlock = document.getElementById('rulesBlock');
   const finalStats = document.getElementById('finalStats');
   const authTabs = document.getElementById('authTabs');
-  const authTabBtns = document.querySelectorAll('.auth-tab');
+  const authHint = document.getElementById('authHint');
+  const authSwitch = document.getElementById('authSwitch');
   const userRow = document.getElementById('userRow');
   const usernameInput = document.getElementById('usernameInput');
   const phoneInput = document.getElementById('phoneInput');
@@ -30,8 +31,23 @@
   const resendOtpBtn = document.getElementById('resendOtpBtn');
   const cancelOtpBtn = document.getElementById('cancelOtpBtn');
   const authLabel = document.getElementById('authLabel');
+  const phonePrompt = document.getElementById('phonePrompt');
+  const phonePromptEntry = document.getElementById('phonePromptEntry');
+  const phonePromptCode = document.getElementById('phonePromptCode');
+  const phonePromptMsg = document.getElementById('phonePromptMsg');
+  const addPhoneInput = document.getElementById('addPhoneInput');
+  const addPhoneSend = document.getElementById('addPhoneSend');
+  const addPhoneConsentRow = document.getElementById('addPhoneConsentRow');
+  const addPhoneConsent = document.getElementById('addPhoneConsent');
+  const addPhoneCode = document.getElementById('addPhoneCode');
+  const addPhoneVerify = document.getElementById('addPhoneVerify');
+  const phonePromptLater = document.getElementById('phonePromptLater');
 
-  let currentAuthTab = localStorage.getItem('rg_auth_pref') || 'phone';
+  // Email is the default (and the only way to create an account). Phone login
+  // is for players who linked a number after a round; remember it only once
+  // they have actually logged in that way.
+  const LOGIN_METHOD_KEY = 'rg_login_method';
+  let currentAuthTab = localStorage.getItem(LOGIN_METHOD_KEY) === 'phone' ? 'phone' : 'email';
   let resendTimer = null;
   let resendSeconds = 0;
 
@@ -52,20 +68,26 @@
     }
   }
 
+  // Show or hide the logged-out chrome (hint line + email/phone switch).
+  function setLoginChrome(visible) {
+    authTabs.classList.toggle('hidden', !visible);
+    authSwitch.classList.toggle('hidden', !visible);
+  }
+
   function switchAuthTab(tab) {
-    currentAuthTab = tab;
-    localStorage.setItem('rg_auth_pref', tab);
-    authTabBtns.forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.tab === tab);
-    });
-    if (tab === 'phone') {
+    currentAuthTab = tab === 'phone' ? 'phone' : 'email';
+    if (currentAuthTab === 'phone') {
       phoneInput.classList.remove('hidden');
       emailInput.classList.add('hidden');
       phoneConsentRow.classList.remove('hidden');
+      authHint.textContent = 'Log in with the phone on your account';
+      authSwitch.textContent = 'New here? Sign up with email';
     } else {
       emailInput.classList.remove('hidden');
       phoneInput.classList.add('hidden');
       phoneConsentRow.classList.add('hidden');
+      authHint.textContent = 'Sign up or log in with email';
+      authSwitch.textContent = 'Added a phone? Log in by text';
     }
     setUserMsg('', false);
   }
@@ -80,7 +102,7 @@
         await api.ensurePlayerRow();
         await api.loadPlayerData();
       }
-      authTabs.classList.add('hidden');
+      setLoginChrome(false);
       phoneConsentRow.classList.add('hidden');
       phoneInput.classList.add('hidden');
       emailInput.classList.add('hidden');
@@ -94,7 +116,8 @@
       logoutBtn.classList.remove('hidden');
       userRow.classList.remove('hidden');
     } else {
-      authTabs.classList.remove('hidden');
+      setLoginChrome(true);
+      hidePhonePrompt();
       usernameInput.classList.add('hidden');
       authLabel.classList.add('hidden');
       logoutBtn.classList.add('hidden');
@@ -163,11 +186,11 @@
       try {
         const { error } = await api.signInWithPhone(rawPhone);
         if (error) {
-          setUserMsg(error.message, false);
+          setUserMsg(phoneLoginError(error), false);
           return;
         }
         userRow.classList.add('hidden');
-        authTabs.classList.add('hidden');
+        setLoginChrome(false);
         phoneConsentRow.classList.add('hidden');
         otpRow.classList.remove('hidden');
         otpInput.value = '';
@@ -194,12 +217,12 @@
           return;
         }
         userRow.classList.add('hidden');
-        authTabs.classList.add('hidden');
+        setLoginChrome(false);
         otpRow.classList.remove('hidden');
         otpInput.value = '';
         otpInput.focus();
         startResendCountdown();
-        setUserMsg('Check your email for the code or magic link!', true);
+        setUserMsg('Check your email for your login code or link!', true);
       } catch (err) {
         setUserMsg(err.message, false);
       } finally {
@@ -213,7 +236,7 @@
     if (!api) return;
     const token = otpInput.value.trim();
     if (token.length < 6) {
-      setUserMsg('Enter 6-digit code', false);
+      setUserMsg('Enter the code we sent you', false);
       return;
     }
     otpVerify.disabled = true;
@@ -233,6 +256,7 @@
         await api.syncUser(res.data.session || { user: res.data.user });
       }
       clearInterval(resendTimer);
+      localStorage.setItem(LOGIN_METHOD_KEY, currentAuthTab);
       await setAuthState(res.data.session || { user: res.data.user });
       setUserMsg('Logged in!', true);
     } catch (err) {
@@ -249,7 +273,7 @@
     try {
       if (currentAuthTab === 'phone') {
         const { error } = await api.signInWithPhone(phoneInput.value);
-        if (error) { setUserMsg(error.message, false); return; }
+        if (error) { setUserMsg(phoneLoginError(error), false); return; }
       } else {
         const { error } = await api.signInWithOtp(emailInput.value);
         if (error) { setUserMsg(error.message, false); return; }
@@ -265,11 +289,132 @@
     clearInterval(resendTimer);
     otpRow.classList.add('hidden');
     userRow.classList.remove('hidden');
-    authTabs.classList.remove('hidden');
+    setLoginChrome(true);
     if (currentAuthTab === 'phone') {
       phoneConsentRow.classList.remove('hidden');
     }
     setUserMsg('', false);
+  }
+
+  // Phone login never creates an account (shouldCreateUser: false), so an
+  // unknown number comes back as "signups not allowed".
+  function phoneLoginError(error) {
+    const msg = (error && error.message) || 'Could not send code';
+    if ((error && error.code === 'otp_disabled') || /signups? not allowed/i.test(msg)) {
+      return 'No account has that number yet. Sign up with email, then add your phone after a round.';
+    }
+    return msg;
+  }
+
+  // ---- Post-round "add a phone" invite ------------------------------------
+  // Shown on the game-over screen to signed-in players with no phone on their
+  // account. "Not now" hides it for PHONE_PROMPT_SNOOZE_MS on this device.
+  const PHONE_PROMPT_SNOOZE_MS = 7 * 24 * 60 * 60 * 1000;
+  const snoozeKey = (uid) => `rg_phone_prompt_snooze_${uid}`;
+
+  function shouldOfferPhone() {
+    const api = window.RG_API;
+    if (!api || !api.user || api.hasPhone()) return false;
+    const until = Number(localStorage.getItem(snoozeKey(api.user.id))) || 0;
+    return Date.now() >= until;
+  }
+
+  function setPhonePromptMsg(text, ok) {
+    phonePromptMsg.textContent = text;
+    phonePromptMsg.classList.toggle('ok', !!ok);
+  }
+
+  function showPhonePrompt() {
+    phonePromptEntry.classList.remove('hidden');
+    addPhoneConsentRow.classList.remove('hidden');
+    phonePromptCode.classList.add('hidden');
+    phonePromptLater.classList.remove('hidden');
+    addPhoneCode.value = '';
+    addPhoneSend.disabled = false;
+    addPhoneVerify.disabled = false;
+    setPhonePromptMsg('', false);
+    phonePrompt.classList.remove('hidden');
+  }
+
+  function hidePhonePrompt() {
+    phonePrompt.classList.add('hidden');
+  }
+
+  function addPhoneError(error) {
+    const msg = (error && error.message) || 'Could not add that number';
+    if ((error && error.code === 'phone_exists') || /already (been )?registered|already exists/i.test(msg)) {
+      return 'That number is already on another account.';
+    }
+    return msg;
+  }
+
+  async function handleAddPhoneSend() {
+    const api = window.RG_API;
+    if (!api || !api.user) return;
+    const digits = addPhoneInput.value.replace(/\D/g, '');
+    if (digits.length < 10) {
+      setPhonePromptMsg('Enter a valid 10-digit mobile number', false);
+      return;
+    }
+    if (!addPhoneConsent.checked) {
+      setPhonePromptMsg('Please agree to SMS terms to continue', false);
+      return;
+    }
+    addPhoneSend.disabled = true;
+    setPhonePromptMsg('Sending code...', true);
+    try {
+      const { error } = await api.addPhone(addPhoneInput.value);
+      if (error) {
+        setPhonePromptMsg(addPhoneError(error), false);
+        return;
+      }
+      phonePromptEntry.classList.add('hidden');
+      addPhoneConsentRow.classList.add('hidden');
+      phonePromptCode.classList.remove('hidden');
+      addPhoneCode.value = '';
+      addPhoneCode.focus();
+      setPhonePromptMsg('Code sent by text!', true);
+    } catch (err) {
+      setPhonePromptMsg(err.message, false);
+    } finally {
+      addPhoneSend.disabled = false;
+    }
+  }
+
+  async function handleAddPhoneVerify() {
+    const api = window.RG_API;
+    if (!api || !api.user) return;
+    const token = addPhoneCode.value.trim();
+    if (token.length < 6) {
+      setPhonePromptMsg('Enter the 6-digit code', false);
+      return;
+    }
+    addPhoneVerify.disabled = true;
+    setPhonePromptMsg('Verifying...', true);
+    try {
+      const res = await api.verifyAddedPhone(addPhoneInput.value, token);
+      if (res.error) {
+        setPhonePromptMsg(res.error.message, false);
+        return;
+      }
+      phonePromptCode.classList.add('hidden');
+      phonePromptLater.classList.add('hidden');
+      setPhonePromptMsg('Phone added! Next time, choose "Log in by text".', true);
+      localStorage.setItem(LOGIN_METHOD_KEY, 'phone');
+      currentAuthTab = 'phone';
+    } catch (err) {
+      setPhonePromptMsg(err.message, false);
+    } finally {
+      addPhoneVerify.disabled = false;
+    }
+  }
+
+  function snoozePhonePrompt() {
+    const api = window.RG_API;
+    if (api && api.user) {
+      localStorage.setItem(snoozeKey(api.user.id), String(Date.now() + PHONE_PROMPT_SNOOZE_MS));
+    }
+    hidePhonePrompt();
   }
 
   async function handleLogout() {
@@ -427,6 +572,8 @@
             if (seq === roundSeq) render(' &middot; result unknown');
           });
         }
+        if (shouldOfferPhone()) showPhonePrompt();
+        else hidePhonePrompt();
         startBtn.textContent = 'PLAY AGAIN';
         overlay.classList.remove('hidden');
       };
@@ -445,12 +592,13 @@
   if (openShopLink) openShopLink.addEventListener('click', openShop);
   if (shopCloseBtn) shopCloseBtn.addEventListener('click', closeShop);
 
-  authTabBtns.forEach(btn => {
-    btn.addEventListener('click', () => switchAuthTab(btn.dataset.tab));
+  authSwitch.addEventListener('click', () => {
+    switchAuthTab(currentAuthTab === 'phone' ? 'email' : 'phone');
   });
 
-  phoneInput.addEventListener('input', () => {
-    const val = phoneInput.value;
+  // US-style formatting as you type; numbers starting with + are left alone.
+  function formatPhoneInput(el) {
+    const val = el.value;
     if (val.startsWith('+')) return;
     let digits = val.replace(/\D/g, '');
     if (digits.length > 10 && digits.startsWith('1')) {
@@ -458,23 +606,38 @@
     }
     digits = digits.slice(0, 10);
     if (digits.length === 0) {
-      phoneInput.value = '';
+      el.value = '';
     } else if (digits.length <= 3) {
-      phoneInput.value = `(${digits}`;
+      el.value = `(${digits}`;
     } else if (digits.length <= 6) {
-      phoneInput.value = `(${digits.slice(0, 3)}) ${digits.slice(3)}`;
+      el.value = `(${digits.slice(0, 3)}) ${digits.slice(3)}`;
     } else {
-      phoneInput.value = `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+      el.value = `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
     }
-  });
+  }
+  phoneInput.addEventListener('input', () => formatPhoneInput(phoneInput));
+  addPhoneInput.addEventListener('input', () => formatPhoneInput(addPhoneInput));
 
+  // SMS codes are 6 digits; email codes may be 6-8 depending on the Supabase
+  // mailer setting, so email auto-submits only at the maximum length.
   otpInput.addEventListener('input', () => {
-    const digits = otpInput.value.replace(/\D/g, '').slice(0, 6);
+    const digits = otpInput.value.replace(/\D/g, '').slice(0, 8);
     otpInput.value = digits;
-    if (digits.length === 6) {
+    if ((currentAuthTab === 'phone' && digits.length === 6) || digits.length === 8) {
       handleVerify();
     }
   });
+
+  addPhoneCode.addEventListener('input', () => {
+    const digits = addPhoneCode.value.replace(/\D/g, '').slice(0, 6);
+    addPhoneCode.value = digits;
+    if (digits.length === 6) handleAddPhoneVerify();
+  });
+  addPhoneInput.addEventListener('keydown', e => { if (e.key === 'Enter') handleAddPhoneSend(); });
+  addPhoneCode.addEventListener('keydown', e => { if (e.key === 'Enter') handleAddPhoneVerify(); });
+  addPhoneSend.addEventListener('click', handleAddPhoneSend);
+  addPhoneVerify.addEventListener('click', handleAddPhoneVerify);
+  phonePromptLater.addEventListener('click', snoozePhonePrompt);
 
   usernameSave.addEventListener('click', () => {
     if (usernameSave.textContent === 'LOGIN') handleLogin();

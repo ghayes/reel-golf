@@ -202,9 +202,43 @@
       if (!normalized || normalized.length < 11) {
         throw new Error('Please enter a valid phone number');
       }
+      // Phone is a login method for existing accounts only: new players sign
+      // up with email, then link a phone after a round (addPhone below).
       return await sb.auth.signInWithOtp({
-        phone: normalized
+        phone: normalized,
+        options: { shouldCreateUser: false }
       });
+    },
+
+    // True when the signed-in account has a confirmed phone number.
+    hasPhone() {
+      return !!(this.user && this.user.phone);
+    },
+
+    // Link a phone number to the signed-in account. Supabase texts a code to
+    // the new number (through the Send SMS hook); confirm it with
+    // verifyAddedPhone.
+    async addPhone(phone) {
+      if (!sb || !this.user) throw new Error('Not logged in');
+      const normalized = this.normalizePhone(phone);
+      if (!normalized || normalized.length < 11) {
+        throw new Error('Please enter a valid phone number');
+      }
+      return await sb.auth.updateUser({ phone: normalized });
+    },
+
+    async verifyAddedPhone(phone, token) {
+      if (!sb) throw new Error('Offline');
+      const normalized = this.normalizePhone(phone);
+      const res = await sb.auth.verifyOtp({
+        phone: normalized,
+        token: token.trim(),
+        type: 'phone_change'
+      });
+      if (!res.error && res.data && res.data.user) {
+        this.user = res.data.user;
+      }
+      return res;
     },
 
     async verifyPhoneOtp(phone, token) {
